@@ -1,0 +1,45 @@
+
+name: VANTA AntiCheat Build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '*.zip'
+      - '.github/workflows/build.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Extract VANTA source
+        run: |
+          ZIP=$(find . -maxdepth 1 -iname "*.zip" | head -n 1)
+          test -n "$ZIP" || (echo "ZIP not found" && exit 1)
+          mkdir source
+          unzip -q "$ZIP" -d source
+
+      - name: Build plugin
+        run: |
+          POM=$(find source -name pom.xml | head -n 1)
+          test -n "$POM" || (echo "pom.xml not found" && exit 1)
+          cd "$(dirname "$POM")"
+          mvn -B clean package
+
+      - name: Upload JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: VANTA-AntiCheat-JAR
+          path: source/**/target/*.jar
+          if-no-files-found: error
