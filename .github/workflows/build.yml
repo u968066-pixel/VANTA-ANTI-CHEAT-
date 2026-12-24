@@ -6,9 +6,6 @@ on:
   push:
     branches:
       - main
-    paths:
-      - 'source-parts/**'
-      - '.github/workflows/build.yml'
 
 permissions:
   contents: read
@@ -27,56 +24,48 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Reassemble VANTA ZIP
+      - name: Find and extract ZIP
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p .work
 
-          count=$(find source-parts -maxdepth 1 -type f \
-            -name 'VANTA-Client-part-*.part' | wc -l)
+          ZIP=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
 
-          if [ "$count" -ne 8 ]; then
-            echo "ERROR: Expected 8 parts, found $count"
-            ls -lah source-parts || true
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: ZIP file not found in repository root"
             exit 1
           fi
 
-          cat $(printf '%s\n' source-parts/VANTA-Client-part-*.part | sort) \
-            > .work/VANTA-Client.zip
+          mkdir -p source
+          unzip -t "$ZIP"
+          unzip -q "$ZIP" -d source
 
-          unzip -t .work/VANTA-Client.zip
-          mkdir -p .work/source
-          unzip -q .work/VANTA-Client.zip -d .work/source
+          echo "Extracted: $ZIP"
 
       - name: Locate Gradle project
         id: project
         shell: bash
         run: |
           set -euo pipefail
-          GRADLE=$(find .work/source -type f -name gradlew | head -n 1)
+
+          GRADLE=$(find source -type f -name gradlew | head -n 1)
 
           if [ -z "$GRADLE" ]; then
             echo "ERROR: gradlew not found"
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$GRADLE")
-          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Found project: $PROJECT_DIR"
+          echo "dir=$(dirname "$GRADLE")" >> "$GITHUB_OUTPUT"
 
       - name: Build VANTA Client
         working-directory: ${{ steps.project.outputs.dir }}
-        shell: bash
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon clean build
 
-      - name: Upload VANTA JAR
+      - name: Upload JAR
         uses: actions/upload-artifact@v4
         with:
           name: VANTA-Client-1.21.11
-          path: |
-            .work/source/**/build/libs/*.jar
+          path: source/**/build/libs/*.jar
           if-no-files-found: error
-          compression-level: 0
