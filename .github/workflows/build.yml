@@ -28,8 +28,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
-          mkdir -p .work/containers .work/chunks .work/source
+          mkdir -p .work/containers .work/source
 
           mapfile -t PARTS < <(
             find . -type f -name 'VANTA-Client-part-*.zip' \
@@ -38,7 +37,6 @@ jobs:
 
           if [ "${#PARTS[@]}" -ne 9 ]; then
             echo "ERROR: Expected 9 ZIP parts, found ${#PARTS[@]}"
-            find . -type f -name '*.zip'
             exit 1
           fi
 
@@ -59,7 +57,6 @@ jobs:
 
           if [ "${#BIN_PARTS[@]}" -ne 9 ]; then
             echo "ERROR: Expected 9 BIN chunks, found ${#BIN_PARTS[@]}"
-            find .work/containers -type f
             exit 1
           fi
 
@@ -79,12 +76,60 @@ jobs:
           GRADLE=$(find .work/source -type f -name gradlew | head -n 1)
 
           if [ -z "$GRADLE" ]; then
-            echo "ERROR: gradlew not found in extracted source"
-            find .work/source -maxdepth 4 -type f | head -100
+            echo "ERROR: gradlew not found"
             exit 1
           fi
 
           echo "dir=$(dirname "$GRADLE")" >> "$GITHUB_OUTPUT"
+
+      - name: Fix MixinSquared dependency
+        working-directory: ${{ steps.project.outputs.dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path("build.gradle")
+          if not path.exists():
+              raise SystemExit("ERROR: build.gradle not found")
+
+          text = path.read_text()
+
+          text, mod_count = re.subn(
+              r'modImplementation\s+files\([\'"][^\'"]*mixinsquared[^\'"]*[\'"]\)',
+              'modImplementation "com.github.bawnorton:MixinSquared:0.2.0"',
+              text,
+              flags=re.I
+          )
+
+          text, include_count = re.subn(
+              r'include\s+files\([\'"][^\'"]*mixinsquared[^\'"]*[\'"]\)',
+              'include "com.github.bawnorton:MixinSquared:0.2.0"',
+              text,
+              flags=re.I
+          )
+
+          if mod_count == 0 or include_count == 0:
+              raise SystemExit(
+                  f"Could not find both local MixinSquared declarations "
+                  f"(modImplementation={mod_count}, include={include_count}). "
+                  "No changes applied."
+              )
+
+          if "jitpack.io" not in text:
+              text = re.sub(
+                  r'repositories\s*\{',
+                  "repositories {\n        maven { url = 'https://jitpack.io' }",
+                  text,
+                  count=1
+              )
+
+          path.write_text(text)
+          print("MixinSquared dependency declarations updated.")
+          PY
 
       - name: Build VANTA
         working-directory: ${{ steps.project.outputs.dir }}
