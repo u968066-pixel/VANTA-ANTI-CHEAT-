@@ -1,12 +1,17 @@
 
-name: VANTA AntiCheat Build
+name: VANTA Client Build
 
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     paths:
-      - '**.zip'
+      - 'source-parts/**'
       - '.github/workflows/build.yml'
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -16,38 +21,62 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Find and extract ZIP
-        run: |
-          ZIP=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
-          if [ -z "$ZIP" ]; then
-            echo "ZIP file not found!"
-            exit 1
-          fi
-          echo "Found: $ZIP"
-          mkdir source
-          unzip -q "$ZIP" -d source
-          find source -name pom.xml
-
       - name: Set up Java 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Build VANTA
+      - name: Reassemble VANTA ZIP
+        shell: bash
         run: |
-          POM=$(find source -name pom.xml | head -n 1)
-          if [ -z "$POM" ]; then
-            echo "ERROR: pom.xml not found inside ZIP"
-            find source -maxdepth 4 -type f
+          set -euo pipefail
+          mkdir -p .work
+
+          count=$(find source-parts -maxdepth 1 -type f \
+            -name 'VANTA-Client-part-*.part' | wc -l)
+
+          if [ "$count" -ne 8 ]; then
+            echo "ERROR: Expected 8 parts, found $count"
+            ls -lah source-parts || true
             exit 1
           fi
-          cd "$(dirname "$POM")"
-          mvn -B clean package
 
-      - name: Upload JAR
+          cat $(printf '%s\n' source-parts/VANTA-Client-part-*.part | sort) \
+            > .work/VANTA-Client.zip
+
+          unzip -t .work/VANTA-Client.zip
+          mkdir -p .work/source
+          unzip -q .work/VANTA-Client.zip -d .work/source
+
+      - name: Locate Gradle project
+        id: project
+        shell: bash
+        run: |
+          set -euo pipefail
+          GRADLE=$(find .work/source -type f -name gradlew | head -n 1)
+
+          if [ -z "$GRADLE" ]; then
+            echo "ERROR: gradlew not found"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$GRADLE")
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Found project: $PROJECT_DIR"
+
+      - name: Build VANTA Client
+        working-directory: ${{ steps.project.outputs.dir }}
+        shell: bash
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon clean build
+
+      - name: Upload VANTA JAR
         uses: actions/upload-artifact@v4
         with:
-          name: VANTA-AntiCheat-JAR
-          path: source/**/target/*.jar
+          name: VANTA-Client-1.21.11
+          path: |
+            .work/source/**/build/libs/*.jar
           if-no-files-found: error
+          compression-level: 0
