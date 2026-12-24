@@ -15,49 +15,78 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Java 21
+      - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Find and extract ZIP
+      - name: Extract ZIP parts
         shell: bash
         run: |
           set -euo pipefail
 
-          ZIP=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
+          mkdir -p .work/containers .work/chunks .work/source
 
-          if [ -z "$ZIP" ]; then
-            echo "ERROR: ZIP file not found in repository root"
+          mapfile -t PARTS < <(
+            find . -type f -name 'VANTA-Client-part-*.zip' \
+              -not -path './.git/*' | sort
+          )
+
+          if [ "${#PARTS[@]}" -ne 9 ]; then
+            echo "ERROR: Expected 9 ZIP parts, found ${#PARTS[@]}"
+            find . -type f -name '*.zip'
             exit 1
           fi
 
-          mkdir -p source
-          unzip -t "$ZIP"
-          unzip -q "$ZIP" -d source
+          for i in "${!PARTS[@]}"; do
+            dir=".work/containers/part-$i"
+            mkdir -p "$dir"
+            unzip -q "${PARTS[$i]}" -d "$dir"
+          done
 
-          echo "Extracted: $ZIP"
+      - name: Rebuild original source ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
 
-      - name: Locate Gradle project
+          mapfile -t BIN_PARTS < <(
+            find .work/containers -type f -name '*.bin' | sort
+          )
+
+          if [ "${#BIN_PARTS[@]}" -ne 9 ]; then
+            echo "ERROR: Expected 9 BIN chunks, found ${#BIN_PARTS[@]}"
+            find .work/containers -type f
+            exit 1
+          fi
+
+          for file in "${BIN_PARTS[@]}"; do
+            cat "$file" >> .work/VANTA-Client.zip
+          done
+
+          unzip -t .work/VANTA-Client.zip
+          unzip -q .work/VANTA-Client.zip -d .work/source
+
+      - name: Find Gradle project
         id: project
         shell: bash
         run: |
           set -euo pipefail
 
-          GRADLE=$(find source -type f -name gradlew | head -n 1)
+          GRADLE=$(find .work/source -type f -name gradlew | head -n 1)
 
           if [ -z "$GRADLE" ]; then
-            echo "ERROR: gradlew not found"
+            echo "ERROR: gradlew not found in extracted source"
+            find .work/source -maxdepth 4 -type f | head -100
             exit 1
           fi
 
           echo "dir=$(dirname "$GRADLE")" >> "$GITHUB_OUTPUT"
 
-      - name: Build VANTA Client
+      - name: Build VANTA
         working-directory: ${{ steps.project.outputs.dir }}
         run: |
           chmod +x gradlew
@@ -67,5 +96,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: VANTA-Client-1.21.11
-          path: source/**/build/libs/*.jar
+          path: .work/source/**/build/libs/*.jar
           if-no-files-found: error
