@@ -82,7 +82,7 @@ jobs:
 
           echo "dir=$(dirname "$GRADLE")" >> "$GITHUB_OUTPUT"
 
-      - name: Fix MixinSquared dependency
+      - name: Configure MixinSquared
         working-directory: ${{ steps.project.outputs.dir }}
         shell: bash
         run: |
@@ -93,42 +93,44 @@ jobs:
           import re
 
           path = Path("build.gradle")
-          if not path.exists():
-              raise SystemExit("ERROR: build.gradle not found")
-
           text = path.read_text()
 
-          text, mod_count = re.subn(
-              r'modImplementation\s+files\([\'"][^\'"]*mixinsquared[^\'"]*[\'"]\)',
-              'modImplementation "com.github.bawnorton:MixinSquared:0.2.0"',
-              text,
-              flags=re.I
-          )
-
-          text, include_count = re.subn(
-              r'include\s+files\([\'"][^\'"]*mixinsquared[^\'"]*[\'"]\)',
-              'include "com.github.bawnorton:MixinSquared:0.2.0"',
-              text,
-              flags=re.I
-          )
-
-          if mod_count == 0 or include_count == 0:
-              raise SystemExit(
-                  f"Could not find both local MixinSquared declarations "
-                  f"(modImplementation={mod_count}, include={include_count}). "
-                  "No changes applied."
+          lines = text.splitlines()
+          lines = [
+              line for line in lines
+              if not (
+                  re.search(r'\b(modImplementation|include)\b', line)
+                  and 'mixinsquared' in line.lower()
               )
+          ]
+          text = '\n'.join(lines) + '\n'
 
-          if "jitpack.io" not in text:
+          if 'maven.bawnorton.com/releases' not in text:
               text = re.sub(
                   r'repositories\s*\{',
-                  "repositories {\n        maven { url = 'https://jitpack.io' }",
+                  'repositories {\n'
+                  '    maven { url = "https://maven.bawnorton.com/releases" }',
                   text,
                   count=1
               )
 
+          dependency = (
+              '    include(implementation(annotationProcessor('
+              '"com.github.bawnorton.mixinsquared:'
+              'mixinsquared-fabric:0.2.0")))'
+          )
+
+          if 'dependencies {' not in text:
+              raise SystemExit("ERROR: dependencies block not found")
+
+          text = text.replace(
+              'dependencies {',
+              'dependencies {\n' + dependency,
+              1
+          )
+
           path.write_text(text)
-          print("MixinSquared dependency declarations updated.")
+          print("MixinSquared configured.")
           PY
 
       - name: Build VANTA
